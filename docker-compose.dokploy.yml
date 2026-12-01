@@ -1,0 +1,40 @@
+# TubeHaus on Dokploy (or any panel that routes a domain to a container itself, e.g. Coolify).
+# Same shape as deploy/docker-compose.home.yml, prebuilt images, no WARP, but no host ports:
+# Dokploy's Traefik sends the domain to the "web" service on port 8080.
+#
+# In Dokploy: create a Compose service from this repo, Compose path ./docker-compose.dokploy.yml
+#   Environment:  TUBEHAUS_URL=https://your.domain       (required: where browsers open TubeHaus)
+#   Domains:      your.domain -> service "web", port 8080, path /
+#                 (HTTPS/cert off when the domain is proxied by Cloudflare)
+# The 6-digit setup code for the first visit is in the logs of the "tubehaus" service.
+services:
+  web:
+    image: ghcr.io/biolend83/tubehaus-web:latest
+    restart: unless-stopped
+    expose:
+      - "8080"
+    environment:
+      TUBEHAUS_AUTH: ${TUBEHAUS_AUTH:-auto}
+    depends_on:
+      - tubehaus
+
+  tubehaus:
+    image: ghcr.io/biolend83/tubehaus:latest
+    init: true
+    restart: unless-stopped
+    environment:
+      HT_WARP: "0"
+      HT_PROXY: ${HT_PROXY:-}
+      HT_SUB_LANG: ${TUBEHAUS_SUB_LANG:-}
+      TUBEHAUS_AUTH: ${TUBEHAUS_AUTH:-}
+      HT_PUBLIC_URL: ${TUBEHAUS_URL:?set TUBEHAUS_URL to https://your.domain}
+      HT_OIDC_ISSUER: ${TUBEHAUS_OIDC_ISSUER:-}
+      HT_OIDC_CLIENT_ID: ${TUBEHAUS_OIDC_CLIENT_ID:-}
+      HT_OIDC_CLIENT_SECRET: ${TUBEHAUS_OIDC_CLIENT_SECRET:-}
+      HT_OIDC_NAME: ${TUBEHAUS_OIDC_NAME:-}
+      HT_OIDC_ONLY: ${TUBEHAUS_OIDC_ONLY:-}
+    volumes:
+      - tubehaus-data:/data
+
+volumes:
+  tubehaus-data:
