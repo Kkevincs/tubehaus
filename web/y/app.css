@@ -1934,3 +1934,12 @@ html:not(.tv) .grow .gic { background: none; width: 26px; height: 26px; color: v
 .m-slide:disabled { opacity: .35; pointer-events: none; }
 .m-tasteby { display: block; margin: -6px 0 14px; }
 @media (max-width: 700px) { .m-vrow { grid-auto-columns: 78%; } .m-slide { display: none; } }
+
+/* Music full player: Song / Video switch, and the video in the cover's place */
+.mf-mode { display: inline-flex; gap: 2px; padding: 3px; border-radius: 999px; background: rgba(255, 255, 255, .1); margin: 0 auto 14px; }
+.mf-mode[hidden] { display: none; }
+.mf-mode button { padding: 7px 20px; border-radius: 999px; font-weight: 700; font-size: 14px; color: inherit; opacity: .75; }
+.mf-mode button.on { background: rgba(255, 255, 255, .92); color: #111; opacity: 1; }
+.mf-cover.video { aspect-ratio: 16 / 9; width: min(100%, 96vh, 860px); background: #000; }
+.mf-video { width: 100%; height: 100%; object-fit: contain; display: block; background: #000; }
+

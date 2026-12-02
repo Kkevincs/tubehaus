@@ -223,13 +223,18 @@ async function start(i, { at = 0 } = {}) {
   // in the background, and then the song never ends: no next song, and the time runs on past its length in silence
   const plain = APPLE_TOUCH || !(window.MediaSource || window.ManagedMediaSource);
   if (plain) { MP.direct = ""; return direct(s, at); }
+  // Video view: the sound from the song's music video (its own timing, so the picture matches)
+  const vid = MP.view === "video" ? await within(videoOf(s), 3000) : "";
+  if (my !== seq) return;
+  const src = vid || s.id;
   try {
     const sp = await engine();
     if (my !== seq) return;
-    await sp.load(`/api/manifest/dash/id/${encodeURIComponent(s.id)}?local=true`, at || 0);
+    await sp.load(`/api/manifest/dash/id/${encodeURIComponent(src)}?local=true`, at || 0);
     if (my !== seq) return;
-    MP.loaded = s.id;
+    MP.loaded = src;
     audio.play().catch(() => { });
+    applyView();
   } catch (e) {
     if (my !== seq || e?.code === 7000) return;
     direct(s, at);
@@ -405,6 +410,7 @@ function build() {
     </div>
     <div class="mf-body">
       <div class="mf-main">
+        <div class="mf-mode" role="tablist" hidden><button role="tab" data-mode="song">${$t("노래 보기")}</button><button role="tab" data-mode="video">${$t("동영상 보기")}</button></div>
         <div class="mf-cover"></div>
         <div class="mf-meta">
           <div class="mf-tx"><b class="mf-t"></b><a class="mf-a" data-nav></a></div>
@@ -430,6 +436,8 @@ function build() {
     </div></div>`);
   document.body.append(full);
   full.addEventListener("click", (e) => {
+    const md = e.target.closest("[data-mode]");
+    if (md) return setView(md.dataset.mode);
     const t = e.target.closest("[data-tab]");
     if (t) return setTab(t.dataset.tab, true);
     const q = e.target.closest(".mf-queue .m-row");
@@ -477,12 +485,14 @@ function openFull(tab) {
   f.classList.toggle("panel", !!tab);
   setTab(tab || MP.tab);
   paint();
+  applyView();
   if (!history.state?.mfull) history.pushState({ ...(history.state || {}), mfull: 1 }, "", location.href);
 }
 function hideFull() {
   const f = $("#mfull");
   if (!f || !MP.open) return false;
   MP.open = false;
+  hideVideo();
   f.classList.remove("in");
   document.documentElement.classList.remove("mfull-open");
   setTimeout(() => { if (!MP.open) f.setAttribute("hidden", ""); }, 260);
@@ -546,6 +556,8 @@ function paint() {
   if (f) {
     if (f.dataset.id !== s.id) {
       f.dataset.id = s.id;
+      if (vel.parentNode) hideVideo();
+      $(".mf-cover", f).classList.remove("video");
       $(".mf-cover", f).innerHTML = imgTag(s, true);
       $(".mf-bg", f).style.backgroundImage = `url("${s.art ? img(s.art) : thumb(s.id, "hqdefault")}")`;
       $(".mf-t", f).textContent = s.title;
@@ -622,6 +634,126 @@ audio.addEventListener("waiting", () => $("#mbar")?.classList.add("wait"));
 audio.addEventListener("playing", () => $("#mbar")?.classList.remove("wait"));
 audio.addEventListener("ended", () => next(true));
 audio.addEventListener("error", () => { const s = cur(); if (s && MP.direct === s.id) failed(s); });
+
+// ---------------------------------------------------------------- Song / Video (the full player)
+// A song with a music video can show the video in place of the cover, as music apps do. In Video the sound comes
+// from the video (its intro and ending included, so the picture matches it) and a muted, picture-only player
+// follows the sound's clock; Song plays the album track again, from the same moment. The choice is remembered.
+MP.view = local.get("music.view", "song") === "video" ? "video" : "song";
+const videoOfs = () => { const o = local.get("music.videoof", {}); return o && typeof o === "object" ? o : {}; };
+const vAsked = new Map();
+// the music video of a song: the one it was swapped from, the song itself when it is a video, else the
+// artist's own upload with the song's name and about its length (found once and kept here)
+function videoOf(s) {
+  if (!s) return Promise.resolve("");
+  if (s.mv) return Promise.resolve(s.mv);
+  if (!s.albumId && VIDEOISH.test(s.title)) return Promise.resolve(s.id);
+  const known = videoOfs()[s.id];
+  if (known !== undefined) return Promise.resolve(known || "");
+  if (!vAsked.has(s.id)) {
+    const who = (s.artist || "").split(ARTIST_SPLIT)[0].trim();
+    const name = simple((s.title || "").replace(/\s*[([].*?[)\]]/g, ""));
+    vAsked.set(s.id, api(`/api/v1/search?${new URLSearchParams({ q: `${who} ${s.title}`, type: "video", region: REGION })}`, { ttl: 21600000, quiet: true })
+      .then((r) => {
+        const v = norm(Array.isArray(r) ? r : []).find((x) => x.id !== s.id && !x.short && !x.live && byArtist(x, who)
+          && !!name && simple(x.title).includes(name) && (!s.len || !x.len || Math.abs(x.len - s.len) <= 45));
+        const o = videoOfs();
+        o[s.id] = v?.id || 0;
+        const ks = Object.keys(o);
+        if (ks.length > 600) for (const k of ks.slice(0, ks.length - 600)) delete o[k];
+        local.set("music.videoof", o);
+        return v?.id || "";
+      }, () => ""));
+  }
+  return vAsked.get(s.id);
+}
+// said outright: a HEAD request for the manifest's type can come back without one
+const DASH = "application/dash+xml";
+const vel = document.createElement("video");
+vel.muted = true;
+vel.playsInline = true;
+vel.className = "mf-video";
+let vsp = null, vId = "";
+async function videoEngine() {
+  if (vsp) return vsp;
+  await loadShaka();
+  shaka.polyfill.installAll();
+  vsp = new shaka.Player();
+  await vsp.attach(vel);
+  // the picture only, at most 1080p: it fills the cover's place, not a cinema screen
+  vsp.configure({ manifest: { disableAudio: true }, restrictions: { maxHeight: 1080 },
+    streaming: { bufferingGoal: 30, rebufferingGoal: 1, bufferBehind: 20 } });
+  return vsp;
+}
+// the picture follows the sound: same moment (within a third of a second), same speed, playing or not
+function vsync() {
+  if (!vId || !vel.parentNode) return;
+  if (Math.abs(vel.currentTime - audio.currentTime) > 0.35) vel.currentTime = audio.currentTime;
+  if (vel.playbackRate !== (audio.playbackRate || 1)) vel.playbackRate = audio.playbackRate || 1;
+  if (audio.paused && !vel.paused) vel.pause();
+  else if (!audio.paused && vel.paused) vel.play().catch(() => { });
+}
+for (const ev of ["play", "pause", "seeked", "ratechange", "playing"]) audio.addEventListener(ev, vsync);
+setInterval(() => { if (vId && MP.open && !audio.paused) vsync(); }, 1000);
+async function showVideo(id) {
+  const box = $("#mfull .mf-cover");
+  if (!box) return;
+  if (vId !== id) {
+    vId = id;
+    try { await (await videoEngine()).load(`/api/manifest/dash/id/${encodeURIComponent(id)}?local=true`, audio.currentTime || 0, DASH); }
+    catch { if (vId === id) vId = ""; return; }
+    if (vId !== id) return;
+  }
+  if (vel.parentNode !== box) { box.innerHTML = ""; box.append(vel); }
+  box.classList.add("video");
+  vsync();
+}
+function hideVideo() {
+  vId = "";
+  vel.pause();
+  vel.parentNode?.removeChild(vel);
+  if (vsp) vsp.unload().catch(() => { });
+}
+// the sound from another source of the same song (album track <-> music video), from the same moment
+async function reloadSound(id, at) {
+  const my = ++seq;
+  MP.loaded = "";
+  try {
+    const sp = await engine();
+    if (my !== seq) return;
+    await sp.load(`/api/manifest/dash/id/${encodeURIComponent(id)}?local=true`, at, DASH);
+    if (my !== seq) return;
+    MP.loaded = id;
+    audio.play().catch(() => { });
+  } catch (e) { if (my === seq && e?.code !== 7000) toast($t("불러오지 못했어요")); }
+}
+async function setView(v) {
+  MP.view = v === "video" ? "video" : "song";
+  local.set("music.view", MP.view);
+  await applyView();
+}
+// the switch shows when the song has a video; the sound and the picture follow the chosen view
+async function applyView() {
+  const s = cur(), f = $("#mfull");
+  if (!s || !f) return;
+  const plain = APPLE_TOUCH || !(window.MediaSource || window.ManagedMediaSource);
+  const vid = plain ? "" : await videoOf(s);
+  if (cur() !== s) return;
+  const sw = $(".mf-mode", f);
+  sw.hidden = !vid;
+  const view = vid && MP.view === "video" ? "video" : "song";
+  $$("[data-mode]", sw).forEach((b) => b.classList.toggle("on", b.dataset.mode === view));
+  const want = view === "video" ? vid : s.id;
+  if (MP.loaded && MP.loaded !== want && !MP.direct) await reloadSound(want, audio.currentTime || 0);
+  if (cur() !== s) return;
+  if (view === "video" && MP.open) showVideo(vid);
+  else {
+    if (vel.parentNode) hideVideo();
+    const box = $(".mf-cover", f);
+    box.classList.remove("video");
+    if (!$("img", box)) box.innerHTML = imgTag(s, true);
+  }
+}
 
 // ---------------------------------------------------------------- lyrics (LRCLIB, asked only when opened)
 async function loadLyrics() {
