@@ -6,7 +6,6 @@ import { player, navigate, popup, mi, videoInfoFast, card, norm, fillProgress } 
 import { sound } from "./sound.js";
 import { loadShaka } from "./player.js";
 import { $t, LANG, REGION } from "./i18n.js";
-import { topicShelves } from "./pages.js";
 
 // ---------------------------------------------------------------- server
 const M = "/api/p/yt/music/";
@@ -993,14 +992,12 @@ export async function musicHome(page, m, alive) {
       } else qb.innerHTML = "";
     } catch { qb.innerHTML = ""; }
   }
-  // YouTube's own music shelves (everyone's new videos and charts) only when there is nothing of yours to show:
-  // your artists' new videos take their place
+  // never YouTube's generic music shelves (everyone's new videos, charts): only your artists' new videos, and
+  // until there are any, a line saying where they come from
   if (!alive()) return;
-  if (await tasteP) { $(".m-ytbox", page)?.closest(".m-yt")?.remove(); return; }
-  if (!alive()) return;
-  const yb = $(".m-ytbox", page);
-  const ok = await topicShelves(yb, "music", alive);
-  if (ok && alive()) $(".m-yt", page).insertAdjacentHTML("afterbegin", `<div class="m-h m-yth"><h2>${$t("YouTube의 음악 동영상")}</h2></div>`);
+  const yt = $(".m-ytbox", page)?.closest(".m-yt");
+  if (await tasteP) { yt?.remove(); return; }
+  if (yt && alive()) yt.innerHTML = `<p class="m-based">${$t("노래를 재생하거나 좋아요를 누르면 그 아티스트들의 새 뮤직비디오가 여기에 나와요")}</p>`;
 }
 
 export async function musicSearch(page, m, alive) {
