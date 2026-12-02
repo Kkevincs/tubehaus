@@ -1423,12 +1423,70 @@ function listPage(page, { title, songs, id }) {
   page.innerHTML = `<div class="mpage">${head("album", {
     kind: $t("재생목록"), title, info: songCount(songs.length),
     btns: songs.length ? `<button class="pill white" data-mplayall="pl">${icon("play")}${$t("재생")}</button>
-      <button class="pill" data-mplayall="pl:shuffle">${icon("shuffle")}${$t("셔플")}</button>` : "",
+      <button class="pill" data-mplayall="pl:shuffle">${icon("shuffle")}${$t("셔플")}</button>
+      <button class="pill" data-maddto>${icon("save")}${$t("다른 재생목록에 추가")}</button>` : "",
   }, art)}
     ${songs.length ? songList(songs, { cls: "m-tracks" }) : `<div class="empty">${icon("playlists")}<p>${$t("검색 결과가 없어요")}</p></div>`}</div>`;
   bindPlayAll(page, lists);
+  $("[data-maddto]", page)?.addEventListener("click", () => addAllDialog(songs, id, title));
   marked(page);
   upgradeCovers(page, songs);
+}
+// all of a playlist's songs into another music playlist (or a new one); songs already there are skipped
+async function addAllDialog(songs, fromId, fromTitle) {
+  const d = await lib("lib", { quiet: true }).catch(() => null);
+  const ids = mlistIds();
+  const pls = Object.entries(d?.playlists || {}).filter(([pid]) => ids.has(pid) && pid !== fromId)
+    .sort((a, b) => (b[1].updated || 0) - (a[1].updated || 0));
+  const { box, close } = dialog(`
+    <div class="dh"><b>${$t("다른 재생목록에 추가")}</b><button data-close>${icon("close")}</button></div>
+    <p class="m-based">${esc($t("‘{0}’의 {1}곡, 이미 있는 곡은 건너뛰어요", fromTitle, songs.length))}</p>
+    <div class="savelist">${pls.map(([pid, p]) => `<button class="mi m-addto" data-to="${esc(pid)}">${icon("playlists")}<span>${esc(p.title)} · ${songCount(p.count)}</span></button>`).join("")}</div>
+    <div class="newpl"><button class="ghost add">${$t("{0} 새 재생목록 만들기", icon("add"))}</button>
+      <div class="newform" hidden><input maxlength="150" placeholder="${$t("이름 입력...")}"><button class="pill blue mk">${$t("만들기")}</button></div></div>
+    <p class="m-based m-imsg"></p>`, { cls: "narrow" });
+  const msg = $(".m-imsg", box);
+  let busy = false;
+  const run = async (toId, toTitle, have) => {
+    if (busy) return;
+    busy = true;
+    const seen = new Set(have);
+    const add = songs.filter((s) => s && s.id && !seen.has(s.id) && seen.add(s.id));
+    let done = 0;
+    try {
+      // one at a time, so they keep this playlist's order at the end of the other
+      for (const s of add) {
+        await setList(toId, songVideo(s), true, true);
+        msg.textContent = $t("추가하는 중... {0}/{1}", ++done, add.length);
+      }
+      dropCache("/yt/lib");
+      dropCache("/yt/pl");
+      toast($t("‘{0}’에 {1}곡 추가 · {2}곡은 이미 있어요", toTitle, add.length, songs.length - add.length));
+      close();
+    } catch (e) {
+      msg.textContent = (e?.message || $t("불러오지 못했어요")) + ` (${done}/${add.length})`;
+      busy = false;
+    }
+  };
+  $$(".m-addto", box).forEach((b) => (b.onclick = () => {
+    const p = d.playlists[b.dataset.to];
+    run(b.dataset.to, p.title, p.ids || []);
+  }));
+  const form = $(".newform", box), addBtn = $(".add", box), inp = $(".newform input", box);
+  addBtn.onclick = () => { form.hidden = false; addBtn.hidden = true; inp.focus(); };
+  if (!pls.length) addBtn.click();
+  const mk = async () => {
+    const title = inp.value.trim();
+    if (!title || busy) return;
+    try {
+      const first = songs.find((s) => s && s.id);
+      const r = await lib("pl/new", { method: "POST", body: { title, video: songVideo(first) } });
+      addMlist(r.id, title);
+      await run(r.id, title, [first.id]);
+    } catch (e) { msg.textContent = e?.message || $t("불러오지 못했어요"); }
+  };
+  $(".mk", box).onclick = mk;
+  inp.onkeydown = (e) => { if (e.key === "Enter") mk(); };
 }
 // a music video in a playlist shows its song's cover instead of a frame of the video, looked up a few at a time
 async function upgradeCovers(page, songs) {
@@ -1454,7 +1512,7 @@ export async function musicPlaylist(page, m, alive) {
   try { d = await lib(`pl?id=${encodeURIComponent(m[1])}`, { quiet: true }); } catch { d = null; }
   if (!alive()) return;
   if (!d || d.error) { page.innerHTML = `<div class="empty">${icon("info")}<p>${$t("불러오지 못했어요")}</p></div>`; return; }
-  listPage(page, { title: d.title || $t("재생목록"), songs: (d.items || []).filter((v) => v && v.id).map(asSong) });
+  listPage(page, { title: d.title || $t("재생목록"), songs: (d.items || []).filter((v) => v && v.id).map(asSong), id: m[1] });
 }
 
 export async function musicArtist(page, m, alive) {

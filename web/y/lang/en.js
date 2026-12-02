@@ -1,5 +1,9 @@
 // TubeHaus interface text: en. Key = the Korean original.
 export default {
+ "다른 재생목록에 추가": "Add to playlist",
+ "‘{0}’의 {1}곡, 이미 있는 곡은 건너뛰어요": "{1} songs from “{0}”; songs already there are skipped",
+ "추가하는 중... {0}/{1}": "Adding... {0}/{1}",
+ "‘{0}’에 {1}곡 추가 · {2}곡은 이미 있어요": "Added {1} songs to “{0}” · {2} were already there",
  "평탄": "Flat",
  "저음 강화": "Bass boost",
  "고음 강화": "Treble boost",
