@@ -1425,9 +1425,24 @@ function listPage(page, { title, songs, id }) {
     btns: songs.length ? `<button class="pill white" data-mplayall="pl">${icon("play")}${$t("재생")}</button>
       <button class="pill" data-mplayall="pl:shuffle">${icon("shuffle")}${$t("셔플")}</button>` : "",
   }, art)}
-    ${songs.length ? songList(songs, { num: true, cls: "m-tracks" }) : `<div class="empty">${icon("playlists")}<p>${$t("검색 결과가 없어요")}</p></div>`}</div>`;
+    ${songs.length ? songList(songs, { cls: "m-tracks" }) : `<div class="empty">${icon("playlists")}<p>${$t("검색 결과가 없어요")}</p></div>`}</div>`;
   bindPlayAll(page, lists);
   marked(page);
+  upgradeCovers(page, songs);
+}
+// a music video in a playlist shows its song's cover instead of a frame of the video, looked up a few at a time
+async function upgradeCovers(page, songs) {
+  const todo = songs.map((s, k) => [s, k]).filter(([s]) => !s.art && VIDEOISH.test(s.title || ""));
+  const one = async () => {
+    for (let x; (x = todo.shift());) {
+      const [s, k] = x;
+      const art = await coverOf(s);
+      if (!page.isConnected) return;
+      const im = art && $(`.m-tracks .m-row[data-k="${k}"][data-id="${s.id}"] .m-art img`, page);
+      if (im) { im.onload = im.onerror = null; im.src = img(art); }
+    }
+  };
+  await Promise.all([one(), one(), one(), one()]);
 }
 export async function musicLiked(page, m, alive) {
   listPage(page, { title: $t("좋아요 표시한 곡"), songs: store.get("likes") });
