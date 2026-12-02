@@ -663,6 +663,7 @@ export default {
  "빠른 선곡": "Quick picks",
  "‘{0}’ 기반": "Based on “{0}”",
  "YouTube의 음악 동영상": "Music videos on YouTube",
+ "좋아하는 아티스트의 새 뮤직비디오": "New music videos from your artists",
  "검색 결과가 없어요": "No results",
  "최상위 결과": "Top result",
  "노래": "Songs",

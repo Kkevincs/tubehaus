@@ -2,7 +2,7 @@
 // lyrics from LRCLIB, all through this server (/api/p/yt/music/*). Sound only: an <audio> element with
 // Shaka leaving the video streams out, so a song plays like in a music app and keeps going on a locked phone.
 import { $, $$, esc, icon, api, local, toast, thumb, fmtTime, el, IPHONE, siteName, modeReady, settings } from "./util.js";
-import { player, navigate, popup, mi, videoInfoFast } from "./core.js";
+import { player, navigate, popup, mi, videoInfoFast, card, norm, fillProgress } from "./core.js";
 import { sound } from "./sound.js";
 import { loadShaka } from "./player.js";
 import { $t, LANG, REGION } from "./i18n.js";
@@ -852,6 +852,56 @@ function bindPlayAll(page, lists) {
 // the page re-marks the playing song when it is drawn
 const marked = (page) => { paint(); return page; };
 
+// ---------------------------------------------------------------- your artists' new videos
+// The artists of your recent and liked songs, most played first: recent plays count more than likes,
+// and only the first-named artist of a song counts ("A, B feat. C" is A's song; "Bruno x Spacc" is one name).
+const ARTIST_SPLIT = /\s*(?:,|&|\s(?:feat\.?|ft\.?)\s)\s*/i;
+function topArtists(max = 8) {
+  const score = new Map();
+  const add = (s, w) => {
+    const a = (s.artist || "").split(ARTIST_SPLIT)[0].trim();
+    if (a) score.set(a, (score.get(a) || 0) + w);
+  };
+  store.get("recent").forEach((s, i) => add(s, i < 30 ? 3 : 1));
+  store.get("likes").forEach((s) => add(s, 2));
+  return [...score].sort((a, b) => b[1] - a[1]).slice(0, max).map(([a]) => a);
+}
+// "Co Lee" is the channel "Co Lee", "CO LEE", "Co Lee - Topic", "Co Lee Official" or "CoLeeVEVO", and one of the
+// channels of a joint upload ("ibbigang and Co Lee"), but not "Co Leeroy"
+const simple = (t) => (t || "").toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "")
+  .replace(/\s*-\s*topic$/, "").replace(/[^\p{L}\p{N}]+/gu, "");
+const bare = (t) => simple(t).replace(/^(official)|(official|vevo|music|hivatalos|tv)$/g, "");
+const byArtist = (v, a) => {
+  const y = simple(a);
+  return !!y && (v.author || "").split(/\s+and\s+|,\s*/).some((c) => simple(c) === y || bare(c) === y);
+};
+async function tasteShelf(box, alive) {
+  const artists = topArtists();
+  if (!artists.length) { box.remove(); return; }
+  box.innerHTML = `<div class="m-h m-yth"><h2>${$t("좋아하는 아티스트의 새 뮤직비디오")}</h2></div>${loading(3)}`;
+  // each artist's newest uploads of the past year, songs only (no Shorts, no hour-long streams), at most 3 each
+  const found = await Promise.all(artists.map((a) =>
+    api(`/api/v1/search?${new URLSearchParams({ q: a, type: "video", sort: "upload_date", date: "year", region: REGION })}`, { ttl: 3600000, quiet: true })
+      .then((r) => norm(Array.isArray(r) ? r : []).filter((v) => !v.short && !v.live && v.len >= 60 && v.len <= 900 && byArtist(v, a)).slice(0, 3))
+      .catch(() => [])));
+  if (!alive() || !box.isConnected) return;
+  const seen = new Set();
+  const vids = found.flat().filter((v) => !seen.has(v.id) && seen.add(v.id)).sort((a, b) => (b.published || 0) - (a.published || 0));
+  if (!vids.length) { box.remove(); return; }
+  const SHOW = 8;
+  box.innerHTML = `<div class="m-h m-yth"><h2>${$t("좋아하는 아티스트의 새 뮤직비디오")}</h2>`
+    + `<small class="m-based">${esc(artists.slice(0, 4).join(", "))}</small></div>`
+    + `<div class="topic"><section class="topic-shelf"><div class="vgrid">`
+    + vids.map((v, k) => (k < SHOW ? card(v, "grid") : card(v, "grid").replace(/^<div class="card/, '<div hidden class="card'))).join("")
+    + `</div>${vids.length > SHOW ? `<button class="pill ghost topic-more">${$t("{0}개 더보기", vids.length - SHOW)}</button>` : ""}</section></div>`;
+  $(".topic-more", box)?.addEventListener("click", (e) => {
+    const open = !e.currentTarget.closest(".topic-shelf").classList.toggle("open");
+    $$(".vgrid > .card", box).forEach((c, k) => { if (k >= SHOW) c.hidden = open; });
+    e.currentTarget.textContent = open ? $t("{0}개 더보기", vids.length - SHOW) : $t("간략히 보기");
+  });
+  fillProgress(box);
+}
+
 export async function musicHome(page, m, alive) {
   document.title = $t("음악") + " - " + siteName();
   // the other devices' songs: drawn again once they arrive
@@ -865,6 +915,7 @@ export async function musicHome(page, m, alive) {
     ${searches.length ? `<div class="m-chips">${searches.slice(0, 10).map((q) => `<a class="chip" href="/feed/music/search?q=${encodeURIComponent(q.id)}" data-nav>${icon("history", "sm")}${esc(q.id)}</a>`).join("")}</div>` : ""}
     <div class="m-quickbox"></div>
     <div class="m-rest"></div>
+    <div class="m-yt m-taste"></div>
     <div class="m-yt"><div class="m-ytbox"></div></div></div>`;
   bindSearch(page);
   bindPlayAll(page, lists);
@@ -886,6 +937,8 @@ export async function musicHome(page, m, alive) {
   }
   rest.innerHTML = html;
   marked(page);
+  // new music videos from the artists you listen to most, fetched alongside the rest
+  tasteShelf($(".m-taste", page), alive);
   // quick picks: the songs like the one heard last
   if (recent.length) {
     const base = recent[0];

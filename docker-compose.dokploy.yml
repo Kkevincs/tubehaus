@@ -9,7 +9,10 @@
 # The 6-digit setup code for the first visit is in the logs of the "tubehaus" service.
 services:
   web:
-    image: ghcr.io/biolend83/tubehaus-web:latest
+    # built from this fork (web/ and deploy/Caddyfile.docker), so changes to the web app here are deployed
+    build:
+      context: .
+      dockerfile: Dockerfile.web
     restart: unless-stopped
     expose:
       - "8080"
