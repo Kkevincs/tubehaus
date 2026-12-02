@@ -2,7 +2,7 @@
 // lyrics from LRCLIB, all through this server (/api/p/yt/music/*). Sound only: an <audio> element with
 // Shaka leaving the video streams out, so a song plays like in a music app and keeps going on a locked phone.
 import { $, $$, esc, icon, api, lib, local, toast, thumb, fmtTime, el, IPHONE, siteName, modeReady, settings } from "./util.js";
-import { player, navigate, popup, mi, videoInfoFast, card, norm, fillProgress } from "./core.js";
+import { player, navigate, popup, mi, videoInfoFast, card, norm, fillProgress, saveDialog } from "./core.js";
 import { sound } from "./sound.js";
 import { loadShaka } from "./player.js";
 import { $t, LANG, REGION } from "./i18n.js";
@@ -782,6 +782,7 @@ function songMenu(anchor, s, { playing = false } = {}) {
     playing ? "" : mi("queue", "save", $t("대기열에 추가")),
     mi("radio", "radio", $t("비슷한 곡 라디오")),
     mi("like", "heart", liked(s.id) ? $t("좋아요 취소") : $t("좋아요")),
+    mi("save", "save", $t("재생목록에 저장")),
     s.albumId ? mi("album", "album", $t("앨범으로 이동")) : "",
     s.artistId && /^UC/.test(s.artistId) ? mi("artist", "person", $t("아티스트로 이동")) : "",
     mi("video", "movie", $t("동영상으로 보기")),
@@ -794,6 +795,8 @@ function songMenu(anchor, s, { playing = false } = {}) {
     else if (a === "queue") addQueue(s);
     else if (a === "radio") playRadio(s);
     else if (a === "like") toggleLike(s);
+    // your playlists (or a new one), the same ones Video and Music share
+    else if (a === "save") saveDialog({ id: s.id, title: s.title, author: s.artist || "", authorId: /^UC/.test(s.artistId || "") ? s.artistId : "", len: s.len || 0 });
     else if (a === "album") closeFull(() => navigate(`/feed/music/album/${s.albumId}`));
     else if (a === "artist") closeFull(() => navigate(`/feed/music/artist/${s.artistId}`));
     else if (a === "video") { audio.pause(); closeFull(() => navigate(`/watch?v=${s.id}`)); }
