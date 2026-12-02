@@ -825,8 +825,8 @@ async function myLists() {
   const pic = (id) => (id ? `https://i.ytimg.com/vi/${id}/mqdefault.jpg` : "");
   const n = songCount;
   const likes = store.get("likes");
-  const liked = likes.length ? [{ kind: "liked", id: "LM", title: $t("좋아요 표시한 곡"), sub: n(likes.length),
-    art: likes[0].art || pic(likes[0].id) }] : [];
+  const likedArt = likes.length ? (await coverOf(likes[0])) || pic(likes[0].id) : "";
+  const liked = likes.length ? [{ kind: "liked", id: "LM", title: $t("좋아요 표시한 곡"), sub: n(likes.length), art: likedArt }] : [];
   const ids = mlistIds();
   if (d.playlists) for (const id of ids) if (!d.playlists[id]) dropMlist(id);     // deleted on the Playlists page
   return [...liked, ...Object.entries(d.playlists || {}).filter(([id, p]) => ids.has(id) && p.count)
@@ -1021,11 +1021,30 @@ async function quickPicks(recent, likes, searches) {
 // Listen again: cards of what you come back to, songs, artists, albums and a replay mix, mixed in one row.
 // Songs: played lately (a song played again moves to the front) and liked ones; artists: the ones you play and like
 // most (with their picture from YouTube Music when the song names them); albums: the ones you opened lately.
+// a song's cover for a card: its own, else the album track YouTube Music has for a music video, else the top
+// Music search result for its title by the same artist; "" when none (the card then shows the video's picture)
+const coverAsked = new Map();
+function coverOf(s) {
+  if (s.art) return Promise.resolve(s.art);
+  if (!coverAsked.has(s.id)) {
+    // "Marics Peti - CIA feat. KKevin, DZSINDZSER (Official Music Video)" by "Marics Peti and KKevin": "CIA", "Marics Peti"
+    const first = (a) => (a || "").split(/\s*(?:,|&|\s(?:feat\.?|ft\.?|and|x)\s)\s*/i)[0].trim();
+    const name = (s.title || "").replace(/\s*[([].*?[)\]]/g, "").replace(/^.*?\s[-–]\s/, "").replace(/\s+(?:feat|ft)\.?\s.*$/i, "").trim();
+    const who = first(s.artist);
+    coverAsked.set(s.id, within(songOf(s), 4000).then((r) => r?.art || (name && who
+      ? within(get("search", { q: `${name} ${who}` }, 21600000), 4000)
+        .then((d) => (d?.songs || []).find((x) => x.art && simple(first(x.artist)) === simple(who))?.art || "")
+      : "")).catch(() => ""));
+  }
+  return coverAsked.get(s.id);
+}
 async function listenAgain(recent, likes, opened) {
   const songArt = (s) => s.art || `https://i.ytimg.com/vi/${s.id}/mqdefault.jpg`;
   const seen = new Set();
-  const songs = [...recent.slice(0, 8), ...pick(likes, 6)].filter((s) => s && !seen.has(s.id) && seen.add(s.id)).slice(0, 8)
-    .map((s) => ({ kind: "song", id: s.id, title: s.title, sub: s.artist, art: songArt(s), song: s }));
+  const chosen = [...recent.slice(0, 8), ...pick(likes, 6)].filter((s) => s && !seen.has(s.id) && seen.add(s.id)).slice(0, 8);
+  // a music video's card shows its song's cover (the album track YouTube Music has for it), not a video frame
+  const covers = await Promise.all(chosen.map(coverOf));
+  const songs = chosen.map((s, i) => ({ kind: "song", id: s.id, title: s.title, sub: s.artist, art: covers[i] || songArt(s), song: s }));
   // artists with an id (songs played in Music carry one), the most played and liked first
   const score = new Map();
   [...recent.map((s, i) => [s, i < 30 ? 3 : 1]), ...likes.map((s) => [s, 2])].forEach(([s, w]) => {
