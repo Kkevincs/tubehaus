@@ -1,7 +1,7 @@
 // Music: the apps' Music tab on the web. Albums and artists from YouTube Music, songs from YouTube,
 // lyrics from LRCLIB, all through this server (/api/p/yt/music/*). Sound only: an <audio> element with
 // Shaka leaving the video streams out, so a song plays like in a music app and keeps going on a locked phone.
-import { $, $$, esc, icon, api, lib, local, toast, thumb, fmtTime, el, IPHONE, siteName, modeReady, settings } from "./util.js";
+import { $, $$, esc, icon, api, lib, dropCache, local, toast, thumb, fmtTime, el, IPHONE, siteName, modeReady, settings } from "./util.js";
 import { player, navigate, popup, mi, videoInfoFast, card, norm, fillProgress, setList, dialog } from "./core.js";
 import { sound } from "./sound.js";
 import { loadShaka } from "./player.js";
@@ -1205,6 +1205,65 @@ async function listenAgain(recent, likes, opened) {
   return out;
 }
 
+// ---------------------------------------------------------------- import a YouTube Music playlist by its link
+// No Google account here, so the playlist has to be Public or Unlisted (YouTube Music: ⋮ → Edit playlist →
+// Privacy). Its songs come through this server like any playlist page and become a music playlist of yours: one
+// import of a TubeHaus backup holding just that playlist, with the id made here so it can be kept as a music one.
+const listIdOf = (t) => {
+  const v = String(t || "").trim();
+  const m = v.match(/[?&]list=([\w-]+)/) || v.match(/^(?:VL)?((?:PL|OLAK5uy_|LL|FL)[\w-]{10,})$/);
+  return m ? m[1].replace(/^VL/, "") : "";
+};
+async function playlistSongs(id) {
+  const p = await api(`/api/v1/playlists/${encodeURIComponent(id)}`, { ttl: 60000 });
+  let videos = p.videos || [];
+  for (let pg = 2; videos.length < (p.videoCount || 0) && pg <= 20; pg++) {
+    const more = await api(`/api/v1/playlists/${encodeURIComponent(id)}?page=${pg}`, { ttl: 60000 }).catch(() => null);
+    const have = new Set(videos.map((v) => v.videoId));
+    const add = (more?.videos || []).filter((v) => !have.has(v.videoId));
+    if (!add.length) break;
+    videos = videos.concat(add);
+  }
+  return { title: p.title || "", videos: norm(videos).filter((v) => v.id && !v.live) };
+}
+function importDialog(done) {
+  const { box, close } = dialog(`
+    <div class="dh"><b>${$t("재생목록 가져오기")}</b><button data-close>${icon("close")}</button></div>
+    <p class="m-based">${$t("YouTube Music에서 재생목록을 ‘공개’ 또는 ‘일부 공개’로 바꾼 뒤 공유 링크를 붙여 넣으세요")}</p>
+    <div class="newform"><input maxlength="300" placeholder="https://music.youtube.com/playlist?list=…"><button class="pill blue mk">${$t("가져오기")}</button></div>
+    <p class="m-based m-imsg"></p>`, { cls: "narrow" });
+  const inp = $("input", box), btn = $(".mk", box), msg = $(".m-imsg", box);
+  inp.focus();
+  const go = async () => {
+    const id = listIdOf(inp.value);
+    if (!id) { msg.textContent = $t("재생목록 링크가 아니에요"); return; }
+    btn.disabled = true;
+    msg.textContent = $t("불러오는 중...");
+    try {
+      const pl = await playlistSongs(id);
+      if (!pl.videos.length) throw new Error($t("이 재생목록을 읽을 수 없어요. 공개 또는 일부 공개인지 확인해 주세요"));
+      const title = pl.title || $t("가져온 재생목록");
+      const pid = "HP" + [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, "0")).join("");
+      const items = pl.videos.map((v) => ({ id: v.id, title: v.title, author: v.author, authorId: v.authorId, len: v.len }));
+      const backup = { format: "tubehaus-backup", version: 1, playlists: { [pid]: { title, items } } };
+      const r = await lib("import", { method: "POST", body: { name: "playlist.json", text: JSON.stringify(backup) } });
+      // already there (same name and songs): keep the one there is
+      const d = await lib("lib", { quiet: true }).catch(() => null);
+      const same = Object.entries(d?.playlists || {}).find(([k, p]) => k === pid || (p.title === title && p.count === items.length));
+      if (same) addMlist(same[0], title);
+      dropCache("/yt/lib");                    // the Music page reads the library again
+      toast($t("‘{0}’ 가져옴 · {1}곡", title, items.length));
+      close();
+      done?.();
+    } catch (e) {
+      msg.textContent = e?.message || $t("불러오지 못했어요");
+      btn.disabled = false;
+    }
+  };
+  btn.onclick = go;
+  inp.onkeydown = (e) => { if (e.key === "Enter") go(); };
+}
+
 export async function musicHome(page, m, alive) {
   document.title = $t("음악") + " - " + siteName();
   // the other devices' songs: drawn again once they arrive
@@ -1245,8 +1304,10 @@ export async function musicHome(page, m, alive) {
   // your own playlists and Watch later, as cards that play them as songs
   myLists().then((cards) => {
     const box = $(".m-mylists", page);
-    if (!box || !alive() || !cards.length) return;
-    box.outerHTML = sec($t("내 재생목록"), cardRow(cards));
+    if (!box || !alive()) return;
+    box.outerHTML = sec($t("내 재생목록"), cards.length ? cardRow(cards) : `<p class="m-based">${$t("YouTube Music 재생목록 링크를 붙여 넣어 가져올 수 있어요")}</p>`,
+      `<button class="pill m-pall" data-mimport>${icon("add")}${$t("가져오기")}</button>`);
+    $("[data-mimport]", page)?.addEventListener("click", () => importDialog(() => alive() && musicHome(page, m, alive)));
   });
   // new music videos from the artists you listen to most, fetched alongside the rest
   const tasteP = tasteShelf($(".m-taste", page), alive).catch(() => false);
