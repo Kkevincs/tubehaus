@@ -1926,3 +1926,11 @@ html:not(.tv) .grow .gic { background: none; width: 26px; height: 26px; color: v
 .grp-row input { width: 18px; height: 18px; }
 .grp-add { display: flex; gap: 8px; }
 .grp-add input { flex: 1; min-width: 0; }
+
+/* Music: your artists' new videos, one sliding row with arrows */
+.m-vrow { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(260px, calc((100% - 48px) / 4)); gap: 16px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; padding-bottom: 8px; }
+.m-vrow::-webkit-scrollbar { display: none; }
+.m-vrow > .card { scroll-snap-align: start; min-width: 0; }
+.m-slide:disabled { opacity: .35; pointer-events: none; }
+.m-tasteby { display: block; margin: -6px 0 14px; }
+@media (max-width: 700px) { .m-vrow { grid-auto-columns: 78%; } .m-slide { display: none; } }

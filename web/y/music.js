@@ -1,7 +1,7 @@
 // Music: the apps' Music tab on the web. Albums and artists from YouTube Music, songs from YouTube,
 // lyrics from LRCLIB, all through this server (/api/p/yt/music/*). Sound only: an <audio> element with
 // Shaka leaving the video streams out, so a song plays like in a music app and keeps going on a locked phone.
-import { $, $$, esc, icon, api, local, toast, thumb, fmtTime, el, IPHONE, siteName, modeReady, settings } from "./util.js";
+import { $, $$, esc, icon, api, lib, local, toast, thumb, fmtTime, el, IPHONE, siteName, modeReady, settings } from "./util.js";
 import { player, navigate, popup, mi, videoInfoFast, card, norm, fillProgress } from "./core.js";
 import { sound } from "./sound.js";
 import { loadShaka } from "./player.js";
@@ -732,14 +732,14 @@ function songList(songs, { mode = "list", cls = "", num = false, album = true, l
   return `<div class="m-list ${cls}" data-ml="${k}">${rows}</div>${limit && songs.length > limit ? `<button class="pill ghost m-morebtn" data-mexpand>${$t("{0}곡 더보기", songs.length - limit)}</button>` : ""}`;
 }
 const hrefOf = (c) => (c.kind === "artist" ? `/feed/music/artist/${c.id}` : c.kind === "album" ? `/feed/music/album/${c.id}`
-  : c.kind === "playlist" ? `/playlist?list=${c.id.replace(/^VL/, "")}` : "");
+  : c.kind === "playlist" || c.kind === "mylist" ? `/playlist?list=${c.id.replace(/^VL/, "")}` : "");
 const CARDS = new Map();
 function mcard(c) {
   const href = hrefOf(c);
   if (!href) return "";
   CARDS.set(c.kind + ":" + c.id, c);
   return `<a class="m-card ${esc(c.kind)}" href="${esc(href)}" data-nav data-mc="${esc(c.kind)}:${esc(c.id)}">
-    <span class="m-cv">${c.art ? `<img loading="lazy" alt="" src="${esc(img(c.art))}">` : icon(c.kind === "artist" ? "person" : "album")}
+    <span class="m-cv">${c.art ? `<img loading="lazy" alt="" src="${esc(img(c.art))}">` : icon(c.kind === "artist" ? "person" : c.kind === "mylist" ? "playlists" : "album")}
       <button class="m-cplay" data-mcplay aria-label="${$t("재생")}">${icon("play")}</button></span>
     <b>${esc(c.title)}</b>${c.sub ? `<span>${esc(c.sub)}</span>` : ""}</a>`;
 }
@@ -752,7 +752,30 @@ async function playCard(c) {
       if (a.shuffleId) playMix(a.shuffleId, { from: a.name });
       else playList(a.songs, 0, { shuffle: true, from: a.name });
     } else if (c.kind === "playlist") playMix(c.id.replace(/^VL/, ""), { from: c.title });
+    else if (c.kind === "mylist") {
+      const songs = await myListSongs(c.id);
+      if (songs.length) playList(songs, 0, { from: c.title }); else toast($t("불러오지 못했어요"));
+    }
   } catch { toast($t("불러오지 못했어요")); }
+}
+// ---------------------------------------------------------------- your own playlists (the library's)
+// played as songs: sound only, like the rest of Music
+const asSong = (v) => slim({ id: v.id, title: v.title, artist: v.author || "", artistId: v.authorId || "", len: v.len || 0 });
+async function myListSongs(id) {
+  const items = id === "WL" ? ((await lib("lib", { ttl: 30000, quiet: true }))?.wl || []) : ((await lib(`pl?id=${encodeURIComponent(id)}`, { quiet: true }))?.items || []);
+  return items.filter((v) => v && v.id).map(asSong);
+}
+// Watch later first, then the playlists most recently changed; each card shows its first video's picture
+async function myLists() {
+  const d = await lib("lib", { ttl: 30000, quiet: true }).catch(() => null);
+  if (!d) return [];
+  const pic = (id) => (id ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg` : "");
+  const n = (k) => $t("동영상 {0}개", k);
+  const cards = Object.entries(d.playlists || {}).filter(([, p]) => p.count)
+    .sort((a, b) => (b[1].updated || 0) - (a[1].updated || 0))
+    .map(([id, p]) => ({ kind: "mylist", id, title: p.title || $t("재생목록"), sub: n(p.count), art: pic(p.first) }));
+  if ((d.wl || []).length) cards.unshift({ kind: "mylist", id: "WL", title: $t("나중에 볼 동영상"), sub: n(d.wl.length), art: pic(d.wl[0].id) });
+  return cards;
 }
 function songMenu(anchor, s, { playing = false } = {}) {
   const items = [
@@ -877,29 +900,37 @@ const byArtist = (v, a) => {
 };
 async function tasteShelf(box, alive) {
   const artists = topArtists();
-  if (!artists.length) { box.remove(); return; }
+  if (!artists.length) { box.remove(); return false; }
   box.innerHTML = `<div class="m-h m-yth"><h2>${$t("좋아하는 아티스트의 새 뮤직비디오")}</h2></div>${loading(3)}`;
   // each artist's newest uploads of the past year, songs only (no Shorts, no hour-long streams), at most 3 each
   const found = await Promise.all(artists.map((a) =>
     api(`/api/v1/search?${new URLSearchParams({ q: a, type: "video", sort: "upload_date", date: "year", region: REGION })}`, { ttl: 3600000, quiet: true })
       .then((r) => norm(Array.isArray(r) ? r : []).filter((v) => !v.short && !v.live && v.len >= 60 && v.len <= 900 && byArtist(v, a)).slice(0, 3))
       .catch(() => [])));
-  if (!alive() || !box.isConnected) return;
+  if (!alive() || !box.isConnected) return false;
   const seen = new Set();
   const vids = found.flat().filter((v) => !seen.has(v.id) && seen.add(v.id)).sort((a, b) => (b.published || 0) - (a.published || 0));
-  if (!vids.length) { box.remove(); return; }
-  const SHOW = 8;
+  if (!vids.length) { box.remove(); return false; }
+  // one sliding row: "Play all" plays them as songs, the arrows page through the row
   box.innerHTML = `<div class="m-h m-yth"><h2>${$t("좋아하는 아티스트의 새 뮤직비디오")}</h2>`
-    + `<small class="m-based">${esc(artists.slice(0, 4).join(", "))}</small></div>`
-    + `<div class="topic"><section class="topic-shelf"><div class="vgrid">`
-    + vids.map((v, k) => (k < SHOW ? card(v, "grid") : card(v, "grid").replace(/^<div class="card/, '<div hidden class="card'))).join("")
-    + `</div>${vids.length > SHOW ? `<button class="pill ghost topic-more">${$t("{0}개 더보기", vids.length - SHOW)}</button>` : ""}</section></div>`;
-  $(".topic-more", box)?.addEventListener("click", (e) => {
-    const open = !e.currentTarget.closest(".topic-shelf").classList.toggle("open");
-    $$(".vgrid > .card", box).forEach((c, k) => { if (k >= SHOW) c.hidden = open; });
-    e.currentTarget.textContent = open ? $t("{0}개 더보기", vids.length - SHOW) : $t("간략히 보기");
-  });
+    + `<div class="m-hb"><button class="pill m-pall" data-tasteplay>${icon("play")}${$t("모두 재생")}</button>`
+    + `<button class="ib m-slide" data-slide="-1" aria-label="${$t("이전")}">${icon("left")}</button>`
+    + `<button class="ib m-slide" data-slide="1" aria-label="${$t("다음")}">${icon("right")}</button></div></div>`
+    + `<small class="m-based m-tasteby">${esc(artists.slice(0, 4).join(", "))}</small>`
+    + `<div class="m-vrow">${vids.map((v) => card(v, "grid")).join("")}</div>`;
+  const row = $(".m-vrow", box);
+  const arrows = () => {
+    const [prev, next] = $$(".m-slide", box);
+    prev.disabled = row.scrollLeft < 8;
+    next.disabled = row.scrollLeft + row.clientWidth > row.scrollWidth - 8;
+  };
+  row.addEventListener("scroll", arrows, { passive: true });
+  $$(".m-slide", box).forEach((b) => b.addEventListener("click", () =>
+    row.scrollBy({ left: +b.dataset.slide * row.clientWidth * 0.9, behavior: "smooth" })));
+  $("[data-tasteplay]", box).addEventListener("click", () => playList(vids.map(asSong), 0, { from: $t("좋아하는 아티스트의 새 뮤직비디오") }));
+  requestAnimationFrame(arrows);
   fillProgress(box);
+  return true;
 }
 
 export async function musicHome(page, m, alive) {
@@ -930,6 +961,7 @@ export async function musicHome(page, m, alive) {
     html += sec(`${$t("좋아요 표시한 곡")} <span class="m-count">${likes.length}</span>`, songList(likes.slice(0, 20), { cls: "m-quick" }),
       `<div class="m-hb">${playAll("likes")}${playAll("likes:shuffle", $t("셔플"))}</div>`);
   }
+  html += `<div class="m-mylists"></div>`;
   if (opened.length) html += sec($t("최근에 본 앨범·아티스트"), cardRow(opened));
   if (!recent.length && !likes.length) {
     html += `<div class="m-welcome">${icon("music", "fill")}<h2>${$t("듣고 싶은 노래를 찾아보세요")}</h2>
@@ -937,8 +969,14 @@ export async function musicHome(page, m, alive) {
   }
   rest.innerHTML = html;
   marked(page);
+  // your own playlists and Watch later, as cards that play them as songs
+  myLists().then((cards) => {
+    const box = $(".m-mylists", page);
+    if (!box || !alive() || !cards.length) return;
+    box.outerHTML = sec($t("내 재생목록"), cardRow(cards));
+  });
   // new music videos from the artists you listen to most, fetched alongside the rest
-  tasteShelf($(".m-taste", page), alive);
+  const tasteP = tasteShelf($(".m-taste", page), alive).catch(() => false);
   // quick picks: the songs like the one heard last
   if (recent.length) {
     const base = recent[0];
@@ -955,7 +993,10 @@ export async function musicHome(page, m, alive) {
       } else qb.innerHTML = "";
     } catch { qb.innerHTML = ""; }
   }
-  // YouTube's own music shelves (videos), below
+  // YouTube's own music shelves (everyone's new videos and charts) only when there is nothing of yours to show:
+  // your artists' new videos take their place
+  if (!alive()) return;
+  if (await tasteP) { $(".m-ytbox", page)?.closest(".m-yt")?.remove(); return; }
   if (!alive()) return;
   const yb = $(".m-ytbox", page);
   const ok = await topicShelves(yb, "music", alive);
