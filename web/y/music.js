@@ -740,13 +740,15 @@ function songList(songs, { mode = "list", cls = "", num = false, album = true, l
 }
 const hrefOf = (c) => (c.kind === "artist" ? `/feed/music/artist/${c.id}` : c.kind === "album" ? `/feed/music/album/${c.id}`
   : c.kind === "playlist" ? `/playlist?list=${c.id.replace(/^VL/, "")}`
-  : c.kind === "mylist" ? `/feed/music/playlist/${c.id}` : c.kind === "liked" ? "/feed/music/liked" : "");
+  : c.kind === "mylist" ? `/feed/music/playlist/${c.id}` : c.kind === "liked" ? "/feed/music/liked"
+  : c.kind === "song" || c.kind === "replay" ? "/feed/music" : "");
 const CARDS = new Map();
 function mcard(c) {
   const href = hrefOf(c);
   if (!href) return "";
   CARDS.set(c.kind + ":" + c.id, c);
-  return `<a class="m-card ${esc(c.kind)}" href="${esc(href)}" data-nav data-mc="${esc(c.kind)}:${esc(c.id)}">
+  const whole = c.kind === "song" || c.kind === "replay";
+  return `<a class="m-card ${esc(c.kind)}" href="${esc(href)}" ${whole ? "data-mcplay" : "data-nav"} data-mc="${esc(c.kind)}:${esc(c.id)}">
     <span class="m-cv">${c.art ? `<img loading="lazy" alt="" src="${esc(img(c.art))}">` : icon(c.kind === "artist" ? "person" : c.kind === "mylist" ? "playlists" : c.kind === "liked" ? "heart" : "album")}
       <button class="m-cplay" data-mcplay aria-label="${$t("재생")}">${icon("play")}</button></span>
     <b>${esc(c.title)}</b>${c.sub ? `<span>${esc(c.sub)}</span>` : ""}</a>`;
@@ -761,6 +763,8 @@ async function playCard(c) {
       else playList(a.songs, 0, { shuffle: true, from: a.name });
     } else if (c.kind === "playlist") playMix(c.id.replace(/^VL/, ""), { from: c.title });
     else if (c.kind === "liked") playList(store.get("likes"), 0, { from: c.title });
+    else if (c.kind === "song") playRadio(c.song);
+    else if (c.kind === "replay") playList(c.songs, 0, { shuffle: true, from: c.title });
     else if (c.kind === "mylist") {
       const songs = await myListSongs(c.id);
       if (songs.length) playList(songs, 0, { from: c.title }); else toast($t("불러오지 못했어요"));
@@ -1014,6 +1018,42 @@ async function quickPicks(recent, likes, searches) {
   return out;
 }
 
+// Listen again: cards of what you come back to, songs, artists, albums and a replay mix, mixed in one row.
+// Songs: played lately (a song played again moves to the front) and liked ones; artists: the ones you play and like
+// most (with their picture from YouTube Music when the song names them); albums: the ones you opened lately.
+async function listenAgain(recent, likes, opened) {
+  const songArt = (s) => s.art || `https://i.ytimg.com/vi/${s.id}/mqdefault.jpg`;
+  const seen = new Set();
+  const songs = [...recent.slice(0, 8), ...pick(likes, 6)].filter((s) => s && !seen.has(s.id) && seen.add(s.id)).slice(0, 8)
+    .map((s) => ({ kind: "song", id: s.id, title: s.title, sub: s.artist, art: songArt(s), song: s }));
+  // artists with an id (songs played in Music carry one), the most played and liked first
+  const score = new Map();
+  [...recent.map((s, i) => [s, i < 30 ? 3 : 1]), ...likes.map((s) => [s, 2])].forEach(([s, w]) => {
+    if (!/^UC[\w-]{22}$/.test(s.artistId || "")) return;
+    const k = s.artistId;
+    score.set(k, { id: k, name: (s.artist || "").split(ARTIST_SPLIT)[0], n: (score.get(k)?.n || 0) + w });
+  });
+  const top = [...score.values()].sort((a, b) => b.n - a.n).slice(0, 3);
+  const artists = (await Promise.all(top.map((a) => get("artist", { id: a.id }, 21600000)
+    .then((d) => ({ kind: "artist", id: a.id, title: d.name || a.name, sub: $t("아티스트"), art: d.art || "" }))
+    .catch(() => null)))).filter(Boolean);
+  const albums = opened.filter((x) => x.kind === "album").slice(0, 3);
+  // the replay mix: the songs you played lately and liked, shuffled
+  const pool = [...recent.slice(0, 50), ...likes].filter((s, i, l) => l.findIndex((x) => x.id === s.id) === i);
+  const replay = pool.length >= 5 ? [{ kind: "replay", id: "replay", title: $t("다시 듣기 믹스"), sub: $t("{0}곡", pool.length),
+    art: songArt(pool[0]), songs: pool }] : [];
+  // in turns: two songs, an artist, an album, ... with the replay mix fifth
+  const out = [], q = [songs, artists, albums];
+  for (let i = 0; out.length < 14 && (songs.length || artists.length || albums.length); i++) {
+    if (out.length === 4) out.push(...replay);
+    const from = i % 4 === 2 ? artists : i % 4 === 3 ? albums : songs;
+    const c = (from.length ? from : q.find((l) => l.length))?.shift();
+    if (c) out.push(c);
+  }
+  if (out.length < 5) out.push(...replay);
+  return out;
+}
+
 export async function musicHome(page, m, alive) {
   document.title = $t("음악") + " - " + siteName();
   // the other devices' songs: drawn again once they arrive
@@ -1033,10 +1073,7 @@ export async function musicHome(page, m, alive) {
   bindPlayAll(page, lists);
   const rest = $(".m-rest", page);
   let html = "";
-  if (recent.length) {
-    lists.recent = { songs: recent, from: $t("다시 듣기") };
-    html += sec($t("다시 듣기"), songList(recent.slice(0, 20), { mode: "radio", cls: "m-quick" }), playAll("recent"));
-  }
+  if (recent.length || likes.length) html += `<div class="m-again"></div>`;
 
   html += `<div class="m-mylists"></div>`;
   const seenCards = opened.filter((x) => x.kind !== "mlist");
@@ -1047,6 +1084,13 @@ export async function musicHome(page, m, alive) {
   }
   rest.innerHTML = html;
   marked(page);
+  // Listen again: songs, artists, albums and a replay mix in one row
+  listenAgain(recent, likes, opened).then((cards) => {
+    const box = $(".m-again", page);
+    if (!box || !alive() || !cards.length) return box?.remove();
+    if (recent.length) lists.recent = { songs: recent, from: $t("다시 듣기") };
+    box.outerHTML = sec($t("다시 듣기"), cardRow(cards), recent.length ? playAll("recent") : "");
+  }).catch(() => $(".m-again", page)?.remove());
   // your own playlists and Watch later, as cards that play them as songs
   myLists().then((cards) => {
     const box = $(".m-mylists", page);
