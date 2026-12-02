@@ -965,8 +965,25 @@ async function myLists() {
     .sort((a, b) => (b[1].updated || 0) - (a[1].updated || 0))
     .map(([id, p]) => ({ kind: "mylist", id, title: p.title || $t("재생목록"), sub: n(p.count), art: pic(p.first) }))];
 }
+// take a song out of a music playlist, and its row off the page (the numbers and the count follow)
+async function dropFromList(id, s, anchor) {
+  try {
+    await setList(id, songVideo(s), false);
+    dropCache("/yt/lib");
+    dropCache("/yt/pl");
+    const row = anchor.closest(".m-row"), list = row?.closest(".m-list");
+    if (row) row.parentNode.removeChild(row);
+    if (list) $$(".m-row", list).forEach((r, i) => { const n = $(".m-num", r); if (n) n.textContent = i + 1; });
+    const info = $(".m-head .m-info");
+    if (info && list) info.textContent = songCount($$(".m-row", list).length);
+    toast($t("재생목록에서 삭제"));
+  } catch (e) { toast(e?.message || $t("불러오지 못했어요")); }
+}
 function songMenu(anchor, s, { playing = false } = {}) {
+  // on a music playlist's page the song can be taken out of it
+  const inList = playing ? "" : (location.pathname.match(/^\/feed\/music\/playlist\/(HP[0-9a-f]{16})$/) || [])[1] || "";
   const items = [
+    inList ? mi("drop", "trash", $t("재생목록에서 삭제")) : "",
     playing ? "" : mi("next", "next", $t("다음에 재생")),
     playing ? "" : mi("queue", "save", $t("대기열에 추가")),
     mi("radio", "radio", $t("비슷한 곡 라디오")),
@@ -986,6 +1003,7 @@ function songMenu(anchor, s, { playing = false } = {}) {
     else if (a === "like") toggleLike(s);
     // a music playlist of yours, or a new one
     else if (a === "save") musicSave(s);
+    else if (a === "drop") dropFromList(inList, s, anchor);
     else if (a === "album") closeFull(() => navigate(`/feed/music/album/${s.albumId}`));
     else if (a === "artist") closeFull(() => navigate(`/feed/music/artist/${s.artistId}`));
     else if (a === "video") { audio.pause(); closeFull(() => navigate(`/watch?v=${s.id}`)); }
