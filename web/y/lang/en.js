@@ -667,6 +667,7 @@ export default {
  "내 재생목록": "Your playlists",
  "{0}곡": "{0} songs",
  "1곡": "1 song",
+ "좋아요, 검색, 들은 곡 기반": "Based on your likes, searches and plays",
  "노래를 재생하거나 좋아요를 누르면 그 아티스트들의 새 뮤직비디오가 여기에 나와요": "Play or like songs and new music videos from those artists show up here",
  "이전": "Previous",
  "다음": "Next",

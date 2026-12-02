@@ -988,6 +988,32 @@ async function tasteShelf(box, alive) {
   return true;
 }
 
+// Quick picks: the "similar songs" of several of your songs, mixed: three liked songs (a different few each
+// time), the two last played, and the top song of each of your three last searches. Taken in turns from each,
+// at most 3 per artist, without songs you just played, 20 in all.
+const pick = (list, n) => [...list].sort(() => Math.random() - 0.5).slice(0, n);
+async function quickPicks(recent, likes, searches) {
+  const fromSearch = await Promise.all(searches.slice(0, 3).map((q) =>
+    get("search", { q: q.id }).then((d) => (d.songs || [])[0]).catch(() => null)));
+  const seen = new Set();
+  const seeds = [...pick(likes, 3), ...recent.slice(0, 2), ...fromSearch.filter(Boolean)].filter((s) => s && !seen.has(s.id) && seen.add(s.id));
+  const mixes = await Promise.all(seeds.map((s) =>
+    get("mix", { list: "RDAMVM" + s.id, v: s.id }).then((d) => (d.songs || []).filter((x) => x.id !== s.id)).catch(() => [])));
+  const skip = new Set(recent.slice(0, 10).map((s) => s.id)), perArtist = new Map(), out = [];
+  for (let i = 0; out.length < 20 && mixes.some((m) => i < m.length); i++) {
+    for (const m of mixes) {
+      const s = m[i];
+      if (!s || skip.has(s.id) || out.length >= 20) continue;
+      const a = simple((s.artist || "").split(ARTIST_SPLIT)[0]);
+      if ((perArtist.get(a) || 0) >= 3) continue;
+      perArtist.set(a, (perArtist.get(a) || 0) + 1);
+      skip.add(s.id);
+      out.push(s);
+    }
+  }
+  return out;
+}
+
 export async function musicHome(page, m, alive) {
   document.title = $t("음악") + " - " + siteName();
   // the other devices' songs: drawn again once they arrive
@@ -1029,18 +1055,16 @@ export async function musicHome(page, m, alive) {
   });
   // new music videos from the artists you listen to most, fetched alongside the rest
   const tasteP = tasteShelf($(".m-taste", page), alive).catch(() => false);
-  // quick picks: the songs like the one heard last
-  if (recent.length) {
-    const base = recent[0];
+  // quick picks: songs like the ones you like, play and search for, not only the last one
+  if (recent.length || likes.length || searches.length) {
     const qb = $(".m-quickbox", page);
     qb.innerHTML = sec($t("빠른 선곡"), loading(4), "");
     try {
-      const d = await get("mix", { list: "RDAMVM" + base.id, v: base.id });
+      const songs = await quickPicks(recent, likes, searches);
       if (!alive()) return;
-      const songs = (d.songs || []).filter((s) => s.id !== base.id).slice(0, 20);
       if (songs.length) {
         lists.quick = { songs, from: $t("빠른 선곡") };
-        qb.innerHTML = sec(`${$t("빠른 선곡")}<small class="m-based">${esc($t("‘{0}’ 기반", base.title))}</small>`, songList(songs, { cls: "m-quick", mode: "radio" }), playAll("quick"));
+        qb.innerHTML = sec(`${$t("빠른 선곡")}<small class="m-based">${esc($t("좋아요, 검색, 들은 곡 기반"))}</small>`, songList(songs, { cls: "m-quick", mode: "radio" }), playAll("quick"));
         marked(page);
       } else qb.innerHTML = "";
     } catch { qb.innerHTML = ""; }
