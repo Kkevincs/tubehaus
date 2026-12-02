@@ -51,7 +51,6 @@
 <main class="card">
   <div class="logo"><a href="/"><svg width="30" height="20" viewBox="0 0 30 20"><rect width="30" height="20" rx="5.5" fill="#ff0033"/><path d="M12 6l8 4-8 4z" fill="#fff"/></svg>TubeHaus</a></div>
   <div id="box"></div>
-  <div class="langsel"><select id="lang" aria-label="Language"></select></div>
 </main>
 <script type="module">
   import { $t, $tMsg, LANG, LANGS, ready } from "/y/i18n.js";
@@ -59,14 +58,6 @@
   const $ = (id) => document.getElementById(id);
   const box = $("box");
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-  for (const [c, n] of LANGS) $("lang").append(new Option(n, c, false, c === LANG));
-  $("lang").onchange = (e) => {
-    let s = {};
-    try { s = JSON.parse(localStorage.getItem("yt.settings") || "{}") || {}; } catch { }
-    s.lang = e.target.value;
-    try { localStorage.setItem("yt.settings", JSON.stringify(s)); } catch { }
-    location.reload();
-  };
   const call = async (path, body) => {
     let pw = "";
     try { pw = sessionStorage.getItem("th.adminpw") || ""; } catch { }

@@ -65,7 +65,6 @@
     <div class="err" id="err" role="alert"></div>
   </form>
   <div class="switch" id="switch"></div>
-  <div class="langsel"><select id="lang" aria-label="Language"></select></div>
   </section>
 </main>
 <script type="module">
@@ -80,8 +79,6 @@
     try { localStorage.setItem("yt.settings", JSON.stringify(s)); } catch { }
     location.reload();
   };
-  for (const [c, n] of LANGS) $("lang").append(new Option(n, c, false, c === LANG));
-  $("lang").onchange = (e) => setLang(e.target.value);
   if (FIRST_VISIT) {
     $("main").hidden = true;
     $("pick").hidden = false;

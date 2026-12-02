@@ -288,7 +288,7 @@ $("#acct").onclick = (e) => {
   const th = { system: $t("기기 테마 사용"), dark: $t("어두운 테마"), light: $t("밝은 테마"), spatial: $t("유리 테마"), "spatial-light": $t("밝은 유리 테마") };
   popup(e.currentTarget, `<div class="acct-h">${icon("account")}<div><b>${esc(siteName())}</b><span>${$t(GUEST ? "이 브라우저의 라이브러리" : "내 라이브러리")}</span></div></div><hr>` + sign +
     mi("you", "libr", $t("내 페이지")) + mi("history", "history", $t("시청 기록")) + mi("subs", "subs", $t("구독 관리")) + "<hr>" +
-    mi("theme", "dark", $t("디자인: ") + th[settings.theme]) + mi("lang", "globe", langLabel() + ": " + LANGS.find(([c]) => c === LANG)[1]) +
+    mi("theme", "dark", $t("디자인: ") + th[settings.theme]) +
     mi("settings", "gear", $t("설정")) + mi("keys", "keyboard", $t("단축키")),
     (a) => {
       if (a === "login") toGate();
@@ -297,7 +297,6 @@ $("#acct").onclick = (e) => {
       if (a === "subs") navigate("/feed/channels");
       if (a === "settings") navigate("/settings");
       if (a === "keys") keysDialog();
-      if (a === "lang") langPicker(false);
       if (a === "theme") {
         const order = ["system", "dark", "light", "spatial", "spatial-light"];
         settings.theme = order[(order.indexOf(settings.theme) + 1) % order.length];
@@ -305,19 +304,6 @@ $("#acct").onclick = (e) => {
       }
     });
 };
-
-// ---------------------------------------------------------------- language
-// asked once on the first visit (the browser's language is preselected), and from the account menu
-function langPicker(first) {
-  const { box, close } = dialog(`<div class="dh"><b>${icon("globe")} ${langLabel()}</b>${first ? "" : `<button data-close>${icon("close")}</button>`}</div>
-    <div class="langs">${LANGS.map(([c, n]) => `<button class="lang ${c === LANG ? "on" : ""}" data-l="${c}">${n}</button>`).join("")}</div>`, { cls: "narrow" });
-  box.querySelectorAll("[data-l]").forEach((b) => (b.onclick = () => {
-    settings.lang = b.dataset.l;
-    if (b.dataset.l === LANG) close(); else location.reload();
-  }));
-  setTimeout(() => box.querySelector(".lang.on")?.focus(), 50);
-}
-if (FIRST_VISIT) setTimeout(() => langPicker(true), 300);
 
 // ---------------------------------------------------------------- global shortcuts
 addEventListener("keydown", (e) => {

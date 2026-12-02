@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>TubeHaus 통계</title>
+<title>TubeHaus statistics</title>
 <link rel="icon" href="/y/icon.svg">
 <!-- The usage page of a public instance (HT_ADMIN_TOKEN). Only counts per hour: see stat() in the server. -->
 <style>
@@ -75,7 +75,7 @@ const hourDate = (h) => new Date(h + ":00:00Z");
 const dayKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
 function askKey(msg = "") {
-  app.innerHTML = `<form><h1>TubeHaus 통계</h1><p>관리자 키를 넣어 주세요. 이 브라우저에만 저장돼요.</p>
+  app.innerHTML = `<form><h1>TubeHaus statistics</h1><p>관리자 키를 넣어 주세요. 이 브라우저에만 저장돼요.</p>
     <input type="password" autocomplete="off" placeholder="관리자 키"><button>열기</button><div class="err">${esc(msg)}</div></form>`;
   const f = app.querySelector("form");
   f.onsubmit = (e) => { e.preventDefault(); store.set(f.querySelector("input").value.trim()); load(); };
@@ -155,7 +155,7 @@ function render(d) {
   const firstStat = Object.keys(hours).sort()[0];
 
   app.innerHTML = `
-    <header><img src="/y/icon.svg" alt=""><h1>TubeHaus 통계</h1>
+    <header><img src="/y/icon.svg" alt=""><h1>TubeHaus statistics</h1>
       <span class="upd">${now.toLocaleTimeString("ko-KR", { hour: "numeric", minute: "2-digit", second: "2-digit" })} 기준</span>
       <button class="live ${live ? "on" : ""}" id="live" title="켜면 ${LIVE_SEC}초마다 새로고침">${live ? `<i></i>실시간` : `<i></i>멈춤`}</button>
       <button class="out" id="now">새로고침</button>

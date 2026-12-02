@@ -1,26 +1,19 @@
 import en from "./lang/en.js";
-// Interface language. Messages are written in Korean in the code (the original language)
-// and looked up in y/lang/<code>.js; anything missing falls back to English, then Korean.
-// English until a language is chosen (asked on the first visit, changeable in Settings).
+// Interface language: English only. Messages are written in Korean in the code (the original language) and
+// looked up in y/lang/en.js; the page's own HTML is already English, so nothing changes language on load.
+// LANGS stays: it names languages for captions and audio tracks, not the interface.
 
 export const LANGS = [
   ["ko", "한국어"], ["en", "English"], ["ja", "日本語"], ["zh", "简体中文"], ["es", "Español"],
   ["pt", "Português"], ["fr", "Français"], ["de", "Deutsch"], ["ru", "Русский"], ["hi", "हिन्दी"], ["id", "Bahasa Indonesia"], ["tr", "Türkçe"], ["bn", "বাংলা"], ["vi", "Tiếng Việt"], ["pl", "Polski"],
 ];
-const CODES = LANGS.map(([c]) => c);
 // country used for trending / search results, when the browser does not say
 const REGIONS = { ko: "KR", en: "US", ja: "JP", zh: "TW", es: "ES", pt: "BR", fr: "FR", de: "DE", ru: "RU", hi: "IN", id: "ID", tr: "TR", bn: "BD", vi: "VN", pl: "PL" };
 
-let saved;
-try { saved = JSON.parse(localStorage.getItem("yt.settings") || "{}").lang; } catch { }
-/** no language chosen yet on this device: the app asks once, on the first screen */
-export const FIRST_VISIT = !saved;
+/** never asked: the interface is always English */
+export const FIRST_VISIT = false;
 
-function choose() {
-  return saved && CODES.includes(saved) ? saved : "en";
-}
-
-export const LANG = choose();
+export const LANG = "en";
 // the country of the browser language that matches the interface language (ko-KR -> KR), else a default
 const country = (navigator.languages || [navigator.language || ""]).map((l) => String(l).split("-"))
   .find(([l, c]) => l.toLowerCase() === LANG && c && /^[A-Za-z]{2}$/.test(c))?.[1];
@@ -30,16 +23,15 @@ document.documentElement.lang = LANG;
 
 // English is always loaded: it is the fallback, and the server speaks English. The interface language comes with
 // [ready], which the pages wait for before they start (no top-level await: older TV browsers, Chromium < 89, #106)
-let dict = LANG === "en" ? en : {};
-export const ready = LANG === "en" || LANG === "ko" ? Promise.resolve()
-  : import(`./lang/${LANG}.js`).then((m) => { dict = m.default; }, () => {});
+const dict = en;
+export const ready = Promise.resolve();
 
 /** "언어 · Language" - the English word stays, so a wrong language can always be found again */
-export const langLabel = () => (LANG === "en" ? "Language" : $t("언어") + " · Language");
+export const langLabel = () => "Language";
 
 /** $t("{0}개 더보기", 12) -> "12 more" ... the Korean text is the key. */
 export function $t(ko, ...args) {
-  let s = LANG === "ko" ? ko : (dict[ko] ?? en[ko] ?? ko);
+  let s = dict[ko] ?? ko;
   if (args.length) s = s.replace(/\{(\d)\}/g, (m, i) => (args[i] ?? ""));
   return s;
 }
