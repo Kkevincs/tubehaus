@@ -817,11 +817,12 @@ async function musicSave(s) {
 // your music playlists, the most recently changed first; each card shows its first song's picture
 async function myLists() {
   const d = (await lib("lib", { ttl: 30000, quiet: true }).catch(() => null)) || { playlists: null };
-  const pic = (id) => (id ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg` : "");
-  const n = (k) => $t("{0}곡", k);
+  // the 16:9 picture without hqdefault's black bands: the square card shows its middle, where a song's cover sits
+  const pic = (id) => (id ? `https://i.ytimg.com/vi/${id}/mqdefault.jpg` : "");
+  const n = songCount;
   const likes = store.get("likes");
   const liked = likes.length ? [{ kind: "liked", id: "LM", title: $t("좋아요 표시한 곡"), sub: n(likes.length),
-    art: likes[0].art || `https://i.ytimg.com/vi/${likes[0].id}/hqdefault.jpg` }] : [];
+    art: likes[0].art || pic(likes[0].id) }] : [];
   const ids = mlistIds();
   if (d.playlists) for (const id of ids) if (!d.playlists[id]) dropMlist(id);     // deleted on the Playlists page
   return [...liked, ...Object.entries(d.playlists || {}).filter(([id, p]) => ids.has(id) && p.count)
@@ -1114,6 +1115,7 @@ export async function musicAlbum(page, m, alive) {
   marked(page);
 }
 
+const songCount = (k) => (k === 1 ? $t("1곡") : $t("{0}곡", k));
 // a playlist page for Liked songs and your music playlists, like an album's
 function listPage(page, { title, songs, id }) {
   document.title = title + " - " + $t("음악");
@@ -1121,7 +1123,7 @@ function listPage(page, { title, songs, id }) {
   const art = first ? (first.art ? img(first.art) : thumb(first.id, "maxresdefault")) : "";
   const lists = { pl: { songs, from: title } };
   page.innerHTML = `<div class="mpage">${head("album", {
-    kind: $t("재생목록"), title, info: $t("{0}곡", songs.length),
+    kind: $t("재생목록"), title, info: songCount(songs.length),
     btns: songs.length ? `<button class="pill white" data-mplayall="pl">${icon("play")}${$t("재생")}</button>
       <button class="pill" data-mplayall="pl:shuffle">${icon("shuffle")}${$t("셔플")}</button>` : "",
   }, art)}
