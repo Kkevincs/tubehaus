@@ -77,6 +77,8 @@ routes.push(
   [/^\/feed\/music\/search$/, MU.musicSearch, { name: "music" }],
   [/^\/feed\/music\/album\/([\w-]{8,80})$/, MU.musicAlbum, { name: "music" }],
   [/^\/feed\/music\/artist\/(UC[\w-]{22})$/, MU.musicArtist, { name: "music" }],
+  [/^\/feed\/music\/liked$/, MU.musicLiked, { name: "music" }],
+  [/^\/feed\/music\/playlist\/(HP[0-9a-f]{16})$/, MU.musicPlaylist, { name: "music" }],
   [/^\/hashtag\/([^/]+)$/, P.hashtag, { name: "search" }],
   [/^\/settings$/, P.settingsPage, { name: "settings" }],
 );

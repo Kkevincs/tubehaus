@@ -665,6 +665,7 @@ export default {
  "YouTube의 음악 동영상": "Music videos on YouTube",
  "좋아하는 아티스트의 새 뮤직비디오": "New music videos from your artists",
  "내 재생목록": "Your playlists",
+ "{0}곡": "{0} songs",
  "노래를 재생하거나 좋아요를 누르면 그 아티스트들의 새 뮤직비디오가 여기에 나와요": "Play or like songs and new music videos from those artists show up here",
  "이전": "Previous",
  "다음": "Next",

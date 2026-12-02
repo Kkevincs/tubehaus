@@ -2,7 +2,7 @@
 // lyrics from LRCLIB, all through this server (/api/p/yt/music/*). Sound only: an <audio> element with
 // Shaka leaving the video streams out, so a song plays like in a music app and keeps going on a locked phone.
 import { $, $$, esc, icon, api, lib, local, toast, thumb, fmtTime, el, IPHONE, siteName, modeReady, settings } from "./util.js";
-import { player, navigate, popup, mi, videoInfoFast, card, norm, fillProgress, saveDialog } from "./core.js";
+import { player, navigate, popup, mi, videoInfoFast, card, norm, fillProgress, setList, dialog } from "./core.js";
 import { sound } from "./sound.js";
 import { loadShaka } from "./player.js";
 import { $t, LANG, REGION } from "./i18n.js";
@@ -26,7 +26,13 @@ const mstate = (body) => modeReady.then((pub) => pub ? null : api("/api/p/yt/mst
 const store = {
   get: (k) => { const v = local.get("music." + k, []); return Array.isArray(v) ? v : []; },
   set: (k, v) => local.set("music." + k, v),
-  push(k, item, max) { const l = [item, ...store.get(k).filter((x) => x.id !== item.id)].slice(0, max); store.set(k, l); mstate({ k, item }); return l; },
+  push(k, item, max) {
+    const rest = store.get(k).filter((x) => x.id !== item.id);
+    // the music playlists live in "opened" too (kind "mlist"); albums and artists opened never push them out
+    const keep = k === "opened" && item.kind !== "mlist" ? rest.filter((x) => x.kind === "mlist") : [];
+    const l = [item, ...rest.filter((x) => !keep.includes(x)).slice(0, max - 1), ...keep];
+    store.set(k, l); mstate({ k, item }); return l;
+  },
   drop(k, id) { store.set(k, store.get(k).filter((x) => x.id !== id)); mstate({ k, drop: id }); },
 };
 let mSynced = false;
@@ -41,6 +47,8 @@ async function pullMusic() {
   if (!m) return false;
   let changed = false;
   for (const k of MLISTS) if (Array.isArray(m[k]) && JSON.stringify(m[k]) !== JSON.stringify(store.get(k))) { store.set(k, m[k]); changed = true; }
+  const have = new Set(store.get("opened").filter((x) => x.kind === "mlist").map((x) => x.id));
+  for (const x of local.get("music.mlists", [])) if (!have.has(x.id)) { store.push("opened", x, 40); changed = true; }
   return changed;
 }
 const liked = (id) => store.get("likes").some((x) => x.id === id);
@@ -731,14 +739,15 @@ function songList(songs, { mode = "list", cls = "", num = false, album = true, l
   return `<div class="m-list ${cls}" data-ml="${k}">${rows}</div>${limit && songs.length > limit ? `<button class="pill ghost m-morebtn" data-mexpand>${$t("{0}곡 더보기", songs.length - limit)}</button>` : ""}`;
 }
 const hrefOf = (c) => (c.kind === "artist" ? `/feed/music/artist/${c.id}` : c.kind === "album" ? `/feed/music/album/${c.id}`
-  : c.kind === "playlist" || c.kind === "mylist" ? `/playlist?list=${c.id.replace(/^VL/, "")}` : "");
+  : c.kind === "playlist" ? `/playlist?list=${c.id.replace(/^VL/, "")}`
+  : c.kind === "mylist" ? `/feed/music/playlist/${c.id}` : c.kind === "liked" ? "/feed/music/liked" : "");
 const CARDS = new Map();
 function mcard(c) {
   const href = hrefOf(c);
   if (!href) return "";
   CARDS.set(c.kind + ":" + c.id, c);
   return `<a class="m-card ${esc(c.kind)}" href="${esc(href)}" data-nav data-mc="${esc(c.kind)}:${esc(c.id)}">
-    <span class="m-cv">${c.art ? `<img loading="lazy" alt="" src="${esc(img(c.art))}">` : icon(c.kind === "artist" ? "person" : c.kind === "mylist" ? "playlists" : "album")}
+    <span class="m-cv">${c.art ? `<img loading="lazy" alt="" src="${esc(img(c.art))}">` : icon(c.kind === "artist" ? "person" : c.kind === "mylist" ? "playlists" : c.kind === "liked" ? "heart" : "album")}
       <button class="m-cplay" data-mcplay aria-label="${$t("재생")}">${icon("play")}</button></span>
     <b>${esc(c.title)}</b>${c.sub ? `<span>${esc(c.sub)}</span>` : ""}</a>`;
 }
@@ -751,6 +760,7 @@ async function playCard(c) {
       if (a.shuffleId) playMix(a.shuffleId, { from: a.name });
       else playList(a.songs, 0, { shuffle: true, from: a.name });
     } else if (c.kind === "playlist") playMix(c.id.replace(/^VL/, ""), { from: c.title });
+    else if (c.kind === "liked") playList(store.get("likes"), 0, { from: c.title });
     else if (c.kind === "mylist") {
       const songs = await myListSongs(c.id);
       if (songs.length) playList(songs, 0, { from: c.title }); else toast($t("불러오지 못했어요"));
@@ -764,17 +774,59 @@ async function myListSongs(id) {
   const items = id === "WL" ? ((await lib("lib", { ttl: 30000, quiet: true }))?.wl || []) : ((await lib(`pl?id=${encodeURIComponent(id)}`, { quiet: true }))?.items || []);
   return items.filter((v) => v && v.id).map(asSong);
 }
-// Watch later first, then the playlists most recently changed; each card shows its first video's picture
+// Music playlists: the ones made here, kept by id (in "opened" as kind "mlist", synced, and in this browser);
+// the library's other playlists and Watch later are video playlists and stay out of Music
+const mlistIds = () => new Set([...store.get("opened"), ...local.get("music.mlists", [])].filter((x) => x.kind === "mlist").map((x) => x.id));
+function addMlist(id, title) {
+  const x = { id, title, kind: "mlist" };
+  local.set("music.mlists", [x, ...local.get("music.mlists", []).filter((y) => y.id !== id)]);
+  store.push("opened", x, 40);
+}
+function dropMlist(id) {
+  local.set("music.mlists", local.get("music.mlists", []).filter((y) => y.id !== id));
+  store.drop("opened", id);
+}
+const songVideo = (s) => ({ id: s.id, title: s.title, author: s.artist || "", authorId: /^UC/.test(s.artistId || "") ? s.artistId : "", len: s.len || 0 });
+async function musicSave(s) {
+  const d = await lib("lib", { quiet: true }).catch(() => null);
+  const ids = mlistIds();
+  const pls = Object.entries(d?.playlists || {}).filter(([id]) => ids.has(id)).sort((a, b) => (b[1].updated || 0) - (a[1].updated || 0));
+  const row = (id, title, on) => `<label class="chk"><input type="checkbox" data-l="${esc(id)}" ${on ? "checked" : ""}> ${esc(title)}</label>`;
+  const { box, close } = dialog(`
+    <div class="dh"><b>${$t("재생목록에 저장")}</b><button data-close>${icon("close")}</button></div>
+    <div class="savelist">${pls.map(([id, p]) => row(id, p.title, (p.ids || []).includes(s.id))).join("")}</div>
+    <div class="newpl"><button class="ghost add">${$t("{0} 새 재생목록 만들기", icon("add"))}</button>
+      <div class="newform" hidden><input maxlength="150" placeholder="${$t("이름 입력...")}"><button class="pill blue mk">${$t("만들기")}</button></div></div>`, { cls: "narrow" });
+  box.querySelectorAll("input[data-l]").forEach((c) => (c.onchange = () => setList(c.dataset.l, songVideo(s), c.checked)));
+  const form = $(".newform", box), add = $(".add", box), inp = $(".newform input", box);
+  add.onclick = () => { form.hidden = false; add.hidden = true; inp.focus(); };
+  if (!pls.length) add.click();
+  const mk = async () => {
+    const title = inp.value.trim();
+    if (!title) return;
+    try {
+      const r = await lib("pl/new", { method: "POST", body: { title, video: songVideo(s) } });
+      addMlist(r.id, title);
+      toast($t("{0}에 저장됨", title));
+      close();
+    } catch (e) { toast(e.message); }
+  };
+  $(".mk", box).onclick = mk;
+  inp.onkeydown = (e) => { if (e.key === "Enter") mk(); };
+}
+// your music playlists, the most recently changed first; each card shows its first song's picture
 async function myLists() {
-  const d = await lib("lib", { ttl: 30000, quiet: true }).catch(() => null);
-  if (!d) return [];
+  const d = (await lib("lib", { ttl: 30000, quiet: true }).catch(() => null)) || { playlists: null };
   const pic = (id) => (id ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg` : "");
-  const n = (k) => $t("동영상 {0}개", k);
-  const cards = Object.entries(d.playlists || {}).filter(([, p]) => p.count)
+  const n = (k) => $t("{0}곡", k);
+  const likes = store.get("likes");
+  const liked = likes.length ? [{ kind: "liked", id: "LM", title: $t("좋아요 표시한 곡"), sub: n(likes.length),
+    art: likes[0].art || `https://i.ytimg.com/vi/${likes[0].id}/hqdefault.jpg` }] : [];
+  const ids = mlistIds();
+  if (d.playlists) for (const id of ids) if (!d.playlists[id]) dropMlist(id);     // deleted on the Playlists page
+  return [...liked, ...Object.entries(d.playlists || {}).filter(([id, p]) => ids.has(id) && p.count)
     .sort((a, b) => (b[1].updated || 0) - (a[1].updated || 0))
-    .map(([id, p]) => ({ kind: "mylist", id, title: p.title || $t("재생목록"), sub: n(p.count), art: pic(p.first) }));
-  if ((d.wl || []).length) cards.unshift({ kind: "mylist", id: "WL", title: $t("나중에 볼 동영상"), sub: n(d.wl.length), art: pic(d.wl[0].id) });
-  return cards;
+    .map(([id, p]) => ({ kind: "mylist", id, title: p.title || $t("재생목록"), sub: n(p.count), art: pic(p.first) }))];
 }
 function songMenu(anchor, s, { playing = false } = {}) {
   const items = [
@@ -795,8 +847,8 @@ function songMenu(anchor, s, { playing = false } = {}) {
     else if (a === "queue") addQueue(s);
     else if (a === "radio") playRadio(s);
     else if (a === "like") toggleLike(s);
-    // your playlists (or a new one), the same ones Video and Music share
-    else if (a === "save") saveDialog({ id: s.id, title: s.title, author: s.artist || "", authorId: /^UC/.test(s.artistId || "") ? s.artistId : "", len: s.len || 0 });
+    // a music playlist of yours, or a new one
+    else if (a === "save") musicSave(s);
     else if (a === "album") closeFull(() => navigate(`/feed/music/album/${s.albumId}`));
     else if (a === "artist") closeFull(() => navigate(`/feed/music/artist/${s.artistId}`));
     else if (a === "video") { audio.pause(); closeFull(() => navigate(`/watch?v=${s.id}`)); }
@@ -958,13 +1010,10 @@ export async function musicHome(page, m, alive) {
     lists.recent = { songs: recent, from: $t("다시 듣기") };
     html += sec($t("다시 듣기"), songList(recent.slice(0, 20), { mode: "radio", cls: "m-quick" }), playAll("recent"));
   }
-  if (likes.length) {
-    lists.likes = { songs: likes, from: $t("좋아요 표시한 곡") };
-    html += sec(`${$t("좋아요 표시한 곡")} <span class="m-count">${likes.length}</span>`, songList(likes.slice(0, 20), { cls: "m-quick" }),
-      `<div class="m-hb">${playAll("likes")}${playAll("likes:shuffle", $t("셔플"))}</div>`);
-  }
+
   html += `<div class="m-mylists"></div>`;
-  if (opened.length) html += sec($t("최근에 본 앨범·아티스트"), cardRow(opened));
+  const seenCards = opened.filter((x) => x.kind !== "mlist");
+  if (seenCards.length) html += sec($t("최근에 본 앨범·아티스트"), cardRow(seenCards));
   if (!recent.length && !likes.length) {
     html += `<div class="m-welcome">${icon("music", "fill")}<h2>${$t("듣고 싶은 노래를 찾아보세요")}</h2>
       <p>${$t("앨범과 아티스트는 YouTube Music에서, 노래는 소리만 재생해요. 가사도 함께 보여 드려요.")}</p></div>`;
@@ -1063,6 +1112,34 @@ export async function musicAlbum(page, m, alive) {
   bindPlayAll(page, lists);
   page.querySelector("[data-mradio]")?.addEventListener("click", () => playRadio(a.songs[0], $t("{0} 라디오", a.title)));
   marked(page);
+}
+
+// a playlist page for Liked songs and your music playlists, like an album's
+function listPage(page, { title, songs, id }) {
+  document.title = title + " - " + $t("음악");
+  const first = songs[0];
+  const art = first ? (first.art ? img(first.art) : thumb(first.id, "maxresdefault")) : "";
+  const lists = { pl: { songs, from: title } };
+  page.innerHTML = `<div class="mpage">${head("album", {
+    kind: $t("재생목록"), title, info: $t("{0}곡", songs.length),
+    btns: songs.length ? `<button class="pill white" data-mplayall="pl">${icon("play")}${$t("재생")}</button>
+      <button class="pill" data-mplayall="pl:shuffle">${icon("shuffle")}${$t("셔플")}</button>` : "",
+  }, art)}
+    ${songs.length ? songList(songs, { num: true, cls: "m-tracks" }) : `<div class="empty">${icon("playlists")}<p>${$t("검색 결과가 없어요")}</p></div>`}</div>`;
+  bindPlayAll(page, lists);
+  marked(page);
+}
+export async function musicLiked(page, m, alive) {
+  listPage(page, { title: $t("좋아요 표시한 곡"), songs: store.get("likes") });
+  pullMusic().then((changed) => { if (changed && alive() && page.isConnected) listPage(page, { title: $t("좋아요 표시한 곡"), songs: store.get("likes") }); });
+}
+export async function musicPlaylist(page, m, alive) {
+  page.innerHTML = `<div class="mpage">${loading(8)}</div>`;
+  let d;
+  try { d = await lib(`pl?id=${encodeURIComponent(m[1])}`, { quiet: true }); } catch { d = null; }
+  if (!alive()) return;
+  if (!d || d.error) { page.innerHTML = `<div class="empty">${icon("info")}<p>${$t("불러오지 못했어요")}</p></div>`; return; }
+  listPage(page, { title: d.title || $t("재생목록"), songs: (d.items || []).filter((v) => v && v.id).map(asSong) });
 }
 
 export async function musicArtist(page, m, alive) {
