@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Import a Google Takeout export into TubeHaus on deploy (the "seed" service in docker-compose.dokploy.yml).
 
-Put the unzipped Takeout folder (or just the files) in the seed folder on the server
-(TUBEHAUS_SEED_DIR, default /opt/tubehaus-seed). On each deploy this script:
+Put the unzipped Takeout folder (or just the files) in ./seed in the repo, or in a folder on the server
+named by TUBEHAUS_SEED_DIR. On each deploy this script:
   - waits for the TubeHaus server,
   - signs in as TUBEHAUS_SEED_USER / TUBEHAUS_SEED_PASSWORD when the server has accounts,
   - imports subscriptions, watch history, Watch later and playlists through /api/p/yt/import,
@@ -125,10 +125,13 @@ def music_likes(path):
 
 
 def fingerprint(files):
+    """by content, not file times: Dokploy checks the repo out afresh on every deploy"""
     h = hashlib.sha256()
     for _, p, _ in files:
-        st = os.stat(p)
-        h.update(f"{os.path.relpath(p, SEED)}|{st.st_size}|{int(st.st_mtime)}\n".encode())
+        h.update(os.path.relpath(p, SEED).replace("\\", "/").encode() + b"\0")
+        with open(p, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
     return h.hexdigest()
 
 
@@ -136,7 +139,7 @@ def main():
     global cookie
     files = find_files()
     if not files:
-        log(f"nothing to import in {SEED} (put your unzipped Takeout folder there)")
+        log(f"nothing to import in {SEED} (put your unzipped Takeout files in ./seed or TUBEHAUS_SEED_DIR)")
         return
     fp = fingerprint(files)
     try:
