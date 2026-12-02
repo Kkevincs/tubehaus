@@ -36,5 +36,24 @@ services:
     volumes:
       - tubehaus-data:/data
 
+  # Imports a Google Takeout export once, on deploy (deploy/seed.py). Your files stay on the server, not in git:
+  # copy the unzipped Takeout folder to TUBEHAUS_SEED_DIR (default /opt/tubehaus-seed) on the Dokploy host.
+  # With accounts on, also set TUBEHAUS_SEED_USER and TUBEHAUS_SEED_PASSWORD. Its log says what it imported.
+  seed:
+    image: ghcr.io/biolend83/tubehaus:latest
+    restart: "no"
+    entrypoint: ["python3", "/seed.py"]
+    environment:
+      TUBEHAUS_SERVER: http://tubehaus:3010
+      TUBEHAUS_SEED_USER: ${TUBEHAUS_SEED_USER:-}
+      TUBEHAUS_SEED_PASSWORD: ${TUBEHAUS_SEED_PASSWORD:-}
+    volumes:
+      - ./deploy/seed.py:/seed.py:ro
+      - ${TUBEHAUS_SEED_DIR:-/opt/tubehaus-seed}:/seed:ro
+      - seed-state:/state
+    depends_on:
+      - tubehaus
+
 volumes:
   tubehaus-data:
+  seed-state:
